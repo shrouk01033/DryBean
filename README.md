@@ -16,8 +16,9 @@ A multi-class neural network (MLP) built with Keras that predicts the type of a 
 8. [Limitations and future work](#limitations-and-future-work)
 9. [Repository structure](#repository-structure)
 10. [How to run](#how-to-run)
-11. [Tools](#tools)
-12. [Reference](#reference)
+11. [Web app](#web-app)
+12. [Tools](#tools)
+13. [Reference](#reference)
 
 ## Problem statement
 
@@ -124,6 +125,9 @@ The MLP is at least as good as the classical models, but the gap is small (3 to 
 ├── dry-bean-nn-project.ipynb   # full notebook with outputs
 ├── Dry_Bean_Dataset.xlsx       # dataset (UCI Dry Bean)
 ├── dry_bean_mlp.keras          # saved final model
+├── app.py                      # Streamlit app: photo or feature table in, bean type out
+├── bean_features.py            # segmentation and the 16 features measured from a photo
+├── validate_features.py        # checks the feature formulas against the dataset
 ├── requirements.txt            # Python dependencies
 ├── README.md
 └── .gitignore
@@ -139,6 +143,76 @@ jupyter notebook dry-bean-nn-project.ipynb
 ```
 
 Run all cells from top to bottom. The notebook also writes `best_beans.weights.h5` (best checkpoint) and the final saved model while it runs.
+
+## Web app
+
+`app.py` is a Streamlit app that uses the saved model `dry_bean_mlp.keras` as it is. Nothing is retrained. The model contains its own `Normalization` layer, so it takes the 16 raw feature values.
+
+It has two modes, chosen at the top:
+
+- **Photo of a bean:** upload a photo of one bean. The app separates the bean from the background, measures the same 16 features as the dataset, and shows the predicted type, the confidence, the top 3 types with their probabilities, and a table of the 16 extracted values next to the minimum, mean and maximum of each feature in the training data.
+- **Feature table:** upload a CSV or XLSX that already has the 16 feature columns. Every row gets a prediction and a confidence, and the result can be downloaded as CSV. The column names must match the dataset exactly, including the dataset's own spelling `AspectRation`.
+
+### Run it locally
+
+`app.py` and `bean_features.py` must sit in the repository root, next to `dry_bean_mlp.keras` and `Dry_Bean_Dataset.xlsx`, because the app loads both files by their relative path.
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+### Deploy it for free on Streamlit Community Cloud
+
+1. Push `app.py`, `bean_features.py`, `requirements.txt`, `dry_bean_mlp.keras` and `Dry_Bean_Dataset.xlsx` to the `main` branch of the GitHub repository.
+2. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
+3. Click **Create app**, choose this repository, branch `main`, and set the main file path to `app.py`.
+4. Open **Advanced settings** and choose Python 3.13 (the model was saved with Keras 3.15, which needs Python 3.11 or newer).
+5. Click **Deploy**. The first start takes a few minutes while TensorFlow installs. You get a public `.streamlit.app` link.
+
+### How the features are measured from a photo
+
+1. **Segmentation** (`segment_bean`): the background colour is the median colour of a thin frame around the photo. Every pixel is scored by its colour distance from the background, Otsu thresholding splits bean from background, small specks are removed, and only the largest contour is kept and filled.
+2. **Calibration** (`calibrate_mask`): Area, Perimeter, the axis lengths and ConvexArea are in pixels, so they depend on the camera distance and resolution. The mask is resized so that its Area equals the dataset's median Area (44,580 pixels) before anything is measured. Without this, a normal phone photo gives values far outside the training range and the prediction is meaningless. The shape ratios do not change when the mask is resized.
+3. **Measurement** (`compute_features`): the 16 features below, computed from the calibrated mask.
+
+With A the Area, P the Perimeter, L the MajorAxisLength and l the MinorAxisLength:
+
+| Feature | Formula | Meaning |
+|---|---|---|
+| Area | number of pixels inside the bean | size |
+| Perimeter | length of the bean outline (`cv2.arcLength`) | outline length |
+| MajorAxisLength | `4 * sqrt(largest eigenvalue of the pixel covariance)` | long axis of the ellipse with the same second moments as the bean |
+| MinorAxisLength | `4 * sqrt(smallest eigenvalue of the pixel covariance)` | short axis of that ellipse |
+| AspectRation | L / l | how elongated the bean is |
+| Eccentricity | sqrt(1 - (l / L)^2) | 0 for a circle, close to 1 for a long bean |
+| ConvexArea | number of pixels in the convex hull | area of the smallest convex shape around the bean |
+| EquivDiameter | sqrt(4 * A / pi) | diameter of a circle with the same area |
+| Extent | A / (width * height of the bounding box) | how much of the bounding box the bean fills |
+| Solidity | A / ConvexArea | how convex the bean is |
+| roundness | 4 * pi * A / P^2 | 1 for a perfect circle |
+| Compactness | EquivDiameter / L | how close the bean is to a circle |
+| ShapeFactor1 | L / A | |
+| ShapeFactor2 | A / L^3 | |
+| ShapeFactor3 | A / ((L / 2)^2 * pi) | area compared with a circle of diameter L |
+| ShapeFactor4 | A / ((L / 2) * (l / 2) * pi) | area compared with the ellipse of axes L and l |
+
+Reference: Koklu and Ozkan (2020), Multiclass classification of dry beans using computer vision and machine learning techniques, Computers and Electronics in Agriculture, 174, 105507.
+
+Two details were checked against `Dry_Bean_Dataset.xlsx` instead of copied from the paper's text. Every formula above reproduces its dataset column (maximum relative error about 1e-15, see `validate_features.py`), and this check showed that the dataset's ShapeFactor2 is `A / L^3`, not `l / A`. The dataset's fifth column is spelled `AspectRation`, so the app uses that spelling.
+
+### Validation
+
+`python validate_features.py` checks the formulas against the dataset, shows that the calibration target equals the dataset's median Area, and compares the features extracted from a test photo with the minimum, mean and maximum of each feature in the dataset. The same synthetic bean photographed at 600, 1200 and 3000 pixels gives the same calibrated features, and all 16 fall inside the dataset range. Without calibration, the 600 and 3000 pixel versions put 8 of the 16 features outside the range. The app also marks every extracted feature as inside or outside the dataset range, and warns when one is outside.
+
+### Accuracy caveat
+
+The 93.01% test accuracy is measured on the dataset's own features, taken from images in a fixed set-up. A phone photo is not one of those images, so expect lower accuracy. Two limits are built in:
+
+- A photo has no ruler, so the bean is resized to the dataset's median size. Size is one of the strongest differences between classes (for example Bombay beans are much larger than Dermason beans), and it is lost, so the model decides mostly from shape.
+- Segmentation assumes one bean on a plain, evenly lit background. Strong shadows, patterned surfaces or a bean with a colour close to the background give wrong outlines.
+
+The confidence value is the model's softmax probability, not a measured accuracy.
 
 ## Tools
 
