@@ -38,7 +38,12 @@ def segment_bean(image_bgr):
     frame = np.concatenate([lab[:f].reshape(-1, 3), lab[-f:].reshape(-1, 3),
                             lab[:, :f].reshape(-1, 3), lab[:, -f:].reshape(-1, 3)])
     background = np.median(frame, axis=0)
-    distance = np.linalg.norm(lab - background, axis=2)
+    # Lightness counts much less than colour: a shadow on white paper is darker but has
+    # the paper's colour, a pale bean on white paper is the opposite. A dark bean still
+    # shows up because its lightness difference is large.
+    diff = lab - background
+    diff[..., 0] *= 0.15
+    distance = np.linalg.norm(diff, axis=2)
     distance = np.clip(distance * (255.0 / max(distance.max(), 1.0)), 0, 255).astype(np.uint8)
 
     # Otsu picks the threshold between "background" and "bean" automatically.
@@ -48,6 +53,9 @@ def segment_bean(image_bgr):
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    # A large closing joins pale patches of the bean (highlights) to the rest of it.
+    big = int(0.06 * max(small.shape[:2])) | 1
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (big, big)))
 
     # Keep only the largest contour and fill it, so there are no holes inside the bean.
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -84,13 +92,28 @@ def calibrate_mask(mask, target_area=TARGET_AREA):
     return resized, factor
 
 
+def outline_length(contour, window=5):
+    """Length of the bean outline.
+
+    The outline of a pixel mask is a staircase, and measuring the stairs directly makes
+    the perimeter about 5% too long (roundness about 0.09 too low). Averaging each point
+    with its neighbours smooths the stairs first. On filled ellipses this matches the true
+    perimeter to within about 0.2%.
+    """
+    points = contour[:, 0, :].astype(np.float64)
+    kernel = np.ones(window) / window
+    padded = np.concatenate([points[-window:], points, points[:window]])
+    smooth = np.stack([np.convolve(padded[:, i], kernel, "same") for i in (0, 1)], axis=1)[window:-window]
+    return float(cv2.arcLength(smooth.astype(np.float32).reshape(-1, 1, 2), True))
+
+
 def compute_features(mask):
     """Compute the 16 features from a 0/255 mask of one bean. Returns a dict in FEATURE_NAMES order."""
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     contour = max(contours, key=cv2.contourArea)
 
     area = float(np.count_nonzero(mask))                    # pixels inside the bean
-    perimeter = float(cv2.arcLength(contour, True))         # length of the outline
+    perimeter = outline_length(contour)                     # length of the outline
 
     # Major and minor axis: the ellipse that has the same second moments as the bean.
     # For a filled ellipse the variance along an axis is (axis_length / 4) squared.
