@@ -117,7 +117,7 @@ The MLP is at least as good as the classical models, but the gap is small (3 to 
 - Only two classical baselines were tried with default-like settings. Tuned gradient boosting (for example XGBoost) was not compared.
 - Cross validation and grid search used a small number of epochs to keep the run time reasonable.
 - Results can differ slightly between machines even with a fixed seed.
-- The web app measures features from photos, which are not the images the model was trained on. It loses the bean's real size and expects a top-down photo, so its accuracy on photos is lower than 93.01% (see the web app section).
+- The web app takes measured features, not photos. Extracting the same 16 features from a phone photo was tried, but a photo has no scale reference and the model depends strongly on bean size, so the accuracy on photos was too low to rely on.
 
 ## Repository structure
 
@@ -126,13 +126,12 @@ The MLP is at least as good as the classical models, but the gap is small (3 to 
 ├── dry-bean-nn-project.ipynb   # full notebook with outputs
 ├── Dry_Bean_Dataset.xlsx       # dataset (UCI Dry Bean)
 ├── dry_bean_mlp.keras          # saved final model
-├── app.py                      # Streamlit app: photo or feature table in, bean type out
-├── bean_features.py            # segmentation and the 16 features measured from a photo
-├── validate_features.py        # checks the feature formulas against the dataset
-├── make_test_image.py          # makes a synthetic bean photo for testing
-├── requirements.txt            # Python dependencies
+├── app.py                      # Streamlit app: table of features in, bean type out
+├── sample_300.csv              # 300 real test rows to try in the app
 ├── .streamlit/
 │   └── config.toml             # app colour theme
+├── requirements.txt            # dependencies of the app
+├── requirements-notebook.txt   # dependencies of the notebook
 ├── README.md
 └── .gitignore
 ```
@@ -142,7 +141,7 @@ The MLP is at least as good as the classical models, but the gap is small (3 to 
 ```bash
 git clone https://github.com/shrouk01033/DryBean.git
 cd DryBean
-pip install -r requirements.txt
+pip install -r requirements-notebook.txt
 jupyter notebook dry-bean-nn-project.ipynb
 ```
 
@@ -150,18 +149,24 @@ Run all cells from top to bottom. The notebook also writes `best_beans.weights.h
 
 ## Web app
 
-`app.py` is a Streamlit app that classifies a bean with the saved model `dry_bean_mlp.keras`, used exactly as saved. Nothing is retrained. The model contains its own `Normalization` layer, so it takes the 16 raw feature values.
+`app.py` is a Streamlit app that classifies beans with the saved model `dry_bean_mlp.keras`, used exactly as saved. Nothing is retrained. The model contains its own `Normalization` layer, so it takes the 16 raw feature values.
 
-It has two tabs:
+Upload a CSV or XLSX file with the 16 feature columns and every row gets a predicted bean type and a confidence. The column names must match the dataset exactly, including the dataset's own spelling `AspectRation`. The results can be downloaded as CSV.
 
-- **Bean photo:** upload a photo of one bean. The app separates the bean from the background, measures the same 16 features as the dataset, and shows the predicted type with a confidence bar, the top 3 types with their probabilities, the segmented bean, and a table of the 16 extracted values next to the minimum, mean and maximum of each feature in the training data. Each value gets an "In range" or "Outside range" badge, and the app warns when a feature is outside what the model was trained on.
-- **Feature table:** upload a CSV or XLSX that already has the 16 feature columns. Every row gets a prediction and a confidence, and the result can be downloaded as CSV. The column names must match the dataset exactly, including the dataset's own spelling `AspectRation`.
+If the file also has a `Class` column (the actual bean type), the app compares it with the predictions and shows:
+
+- the overall accuracy, and the number of correct and wrong predictions
+- the accuracy, actual count and predicted count of every class
+- a confusion matrix (rows are the actual class, columns the predicted class)
+- every row with its actual class, predicted class and a Correct or Wrong badge
+
+`sample_300.csv` is a ready-made example: 300 rows drawn at random, stratified by class (seed 7), from the held-out test set of the notebook's split, so the model never trained on them. The model scores 92.33% on it (277 of 300), close to the 93.01% on the full test set.
 
 The look is set in `app.py` (custom CSS) and in `.streamlit/config.toml` (colour theme). A sidebar summarises how the app works and its limits.
 
 ### Run it locally
 
-`app.py` and `bean_features.py` must sit in the repository root, next to `dry_bean_mlp.keras` and `Dry_Bean_Dataset.xlsx`, because the app loads both files by their relative path. The `.streamlit` folder must also be in the root so that the theme is applied.
+`app.py` must sit in the repository root, next to `dry_bean_mlp.keras`, because the app loads the model by its relative path. The `.streamlit` folder must also be in the root so that the theme is applied.
 
 ```bash
 pip install -r requirements.txt
@@ -170,60 +175,23 @@ streamlit run app.py
 
 ### Deploy it for free on Streamlit Community Cloud
 
-1. Push `app.py`, `bean_features.py`, `requirements.txt`, `.streamlit/config.toml`, `dry_bean_mlp.keras` and `Dry_Bean_Dataset.xlsx` to the `main` branch of the GitHub repository.
+1. Push `app.py`, `requirements.txt`, `.streamlit/config.toml` and `dry_bean_mlp.keras` to the `main` branch of the GitHub repository.
 2. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
 3. Click **Create app**, choose this repository, branch `main`, and set the main file path to `app.py`.
 4. Open **Advanced settings** and choose Python 3.13. The model was saved with Keras 3.15, which needs Python 3.11 or newer.
 5. Click **Deploy**. The first start takes a few minutes while TensorFlow installs. You get a public `.streamlit.app` link.
 
-The app itself only needs `streamlit`, `tensorflow-cpu`, `keras`, `numpy`, `pandas`, `openpyxl`, `opencv-python-headless` and `pillow`. The notebook packages in `requirements.txt` (Jupyter, SciKeras, scikit-learn, Matplotlib) make the cloud install slower, so a deployment can use a shorter requirements file with only those packages.
+`requirements.txt` only lists what the app needs, so the cloud install stays small. The packages for the notebook (Jupyter, SciKeras, scikit-learn, Matplotlib) are in `requirements-notebook.txt`.
 
-### How the features are measured from a photo
+### Limits
 
-1. **Segmentation** (`segment_bean`): the background colour is the median colour of a thin frame around the photo. Every pixel is scored by its distance from that colour, where colour counts much more than lightness, so a soft shadow on white paper is ignored and a pale bean is still found. Otsu thresholding splits bean from background, small specks are removed, a larger closing step joins pale highlights to the bean, and only the largest contour is kept and filled.
-2. **Calibration** (`calibrate_mask`): Area, Perimeter, the axis lengths and ConvexArea are in pixels, so they depend on the camera distance and resolution. The mask is resized so that its Area equals the dataset's median Area (44,580 pixels) before anything is measured. Without this, a normal phone photo gives values far outside the training range and the prediction is meaningless. The shape ratios do not change when the mask is resized.
-3. **Measurement** (`compute_features`): the 16 features below, computed from the calibrated mask. The outline of a pixel mask is a staircase, so the outline points are averaged with their neighbours before the Perimeter is measured. Without this the Perimeter is about 5% too long and roundness about 0.09 too low. On filled ellipses the smoothed Perimeter is within about 0.2% of the true value.
-
-With A the Area, P the Perimeter, L the MajorAxisLength and l the MinorAxisLength:
-
-| Feature | Formula | Meaning |
-|---|---|---|
-| Area | number of pixels inside the bean | size |
-| Perimeter | length of the bean outline (smoothed first, see step 3) | outline length |
-| MajorAxisLength | `4 * sqrt(largest eigenvalue of the pixel covariance)` | long axis of the ellipse with the same second moments as the bean |
-| MinorAxisLength | `4 * sqrt(smallest eigenvalue of the pixel covariance)` | short axis of that ellipse |
-| AspectRation | L / l | how elongated the bean is |
-| Eccentricity | sqrt(1 - (l / L)^2) | 0 for a circle, close to 1 for a long bean |
-| ConvexArea | number of pixels in the convex hull | area of the smallest convex shape around the bean |
-| EquivDiameter | sqrt(4 * A / pi) | diameter of a circle with the same area |
-| Extent | A / (width * height of the bounding box) | how much of the bounding box the bean fills |
-| Solidity | A / ConvexArea | how convex the bean is |
-| roundness | 4 * pi * A / P^2 | 1 for a perfect circle |
-| Compactness | EquivDiameter / L | how close the bean is to a circle |
-| ShapeFactor1 | L / A | |
-| ShapeFactor2 | A / L^3 | |
-| ShapeFactor3 | A / ((L / 2)^2 * pi) | area compared with a circle of diameter L |
-| ShapeFactor4 | A / ((L / 2) * (l / 2) * pi) | area compared with the ellipse of axes L and l |
-
-Two details were checked against `Dry_Bean_Dataset.xlsx` instead of copied from the paper's text. Every formula above reproduces its dataset column (maximum relative error about 1e-15, see `validate_features.py`), and this check showed that the dataset's ShapeFactor2 is `A / L^3`, not `l / A`. The dataset's fifth column is spelled `AspectRation`, so the app uses that spelling.
-
-### Validation
-
-`python validate_features.py` checks the formulas against the dataset, shows that the calibration target equals the dataset's median Area, and compares the features extracted from a test photo with the minimum, mean and maximum of each feature in the dataset. The same synthetic bean photographed at 600, 1200 and 3000 pixels gives the same calibrated features, and all 16 fall inside the dataset range. Without calibration, the 600 and 3000 pixel versions put 8 of the 16 features outside the range. The app also marks every extracted feature as inside or outside the dataset range, and warns when one is outside.
-
-### Accuracy caveat
-
-The 93.01% test accuracy is measured on the dataset's own features, taken from images in a fixed set-up. A phone photo is not one of those images, so expect lower accuracy. These limits are built in:
-
-- A photo has no ruler, so the bean is resized to the dataset's median size. Size is one of the strongest differences between classes (for example Bombay beans are much larger than Dermason beans), and it is lost. As a test, the model was run on the dataset's own rows after rescaling each bean to the median Area: accuracy dropped from about 93% to 48.1%. Horoz, Seker and Sira stay above 95%, but Barbunya (16%), Bombay, Cali and Dermason (0% each) are almost never found. The photo mode can therefore only tell apart beans that differ in shape, and is mostly reliable for Horoz, Seker and Sira.
-- Photos taken from above work best. An angled photo shows the bean in perspective, which changes its outline and its measured shape.
-- Segmentation assumes one bean on a plain, evenly lit background. Strong shadows, patterned surfaces or a bean with a colour close to the background give wrong outlines.
-
-The confidence value is the model's softmax probability, not a measured accuracy.
+- The app classifies measurements, not photos. The values must come from the same kind of images as the dataset (same camera set-up and pixel scale). Features measured from a phone photo would be on a different scale and would give wrong predictions.
+- 93.01% is the accuracy on the held-out test set. If the uploaded file contains rows the model was trained on (for example the full dataset), the accuracy shown will be a little higher and is not a fair test.
+- The confidence value is the model's softmax probability, not a measured accuracy.
 
 ## Tools
 
-Python, TensorFlow / Keras (with a `Normalization` layer), scikit-learn, SciKeras, pandas, NumPy, Matplotlib, OpenCV and Streamlit (web app).
+Python, TensorFlow / Keras (with a `Normalization` layer), scikit-learn, SciKeras, pandas, NumPy, Matplotlib, Streamlit (web app).
 
 ## Reference
 
