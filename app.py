@@ -1,23 +1,24 @@
-"""Streamlit app with two modes: a photo of one dry bean, or a table of the 16 features.
+"""Streamlit app: upload a table of dry bean measurements and get the bean type for every row.
 
 Run with:  streamlit run app.py
 The model (dry_bean_mlp.keras) is used exactly as saved: it contains its own
 Normalization layer, so it takes the 16 raw feature values. Nothing is retrained.
+If the file also has a Class column, the app compares it with the predictions.
 """
 from pathlib import Path
 
-import cv2
 import keras
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-from bean_features import FEATURE_NAMES, extract_features
-
 HERE = Path(__file__).parent
+FEATURES = ["Area", "Perimeter", "MajorAxisLength", "MinorAxisLength",
+            "AspectRation", "Eccentricity", "ConvexArea", "EquivDiameter",
+            "Extent", "Solidity", "roundness", "Compactness",
+            "ShapeFactor1", "ShapeFactor2", "ShapeFactor3", "ShapeFactor4"]   # "AspectRation" is the dataset's spelling
 # LabelEncoder sorts the names alphabetically, so this is the output order of the model.
 CLASSES = ["Barbunya", "Bombay", "Cali", "Dermason", "Horoz", "Seker", "Sira"]
-FEATURES = FEATURE_NAMES   # "AspectRation" is spelled like this in the UCI dataset
 
 st.set_page_config(page_title="Dry Bean Classifier", page_icon="🫘", layout="centered",
                    initial_sidebar_state="auto")
@@ -70,6 +71,22 @@ div[data-testid="stFileUploader"] section { border-radius:16px; border:2px dashe
 div[data-testid="stImage"] img { border-radius:14px; }
 section[data-testid="stSidebar"] { background: var(--soft); }
 section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3 { color: var(--purple); }
+.stat { background:#fff; border:1px solid var(--line); border-radius:18px; padding:1rem 1.2rem;
+        box-shadow: 0 4px 14px rgba(91,58,158,.07); height:100%; }
+.stat .v { font-size:2rem; font-weight:800; line-height:1.15; color:var(--plum); }
+.stat.main { background: linear-gradient(120deg, var(--blue), var(--purple)); border:none; }
+.stat.main .v, .stat.main .label { color:#fff; }
+.stats { display:grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap:.8rem; margin-bottom:1rem; }
+@media (max-width: 640px) { .stats { grid-template-columns: 1fr 1fr; } }
+.scroll { max-height: 460px; overflow:auto; }
+.scroll table.ft th { position: sticky; top:0; background:#fff; }
+table.cm { border-collapse: separate; border-spacing: 3px; width:100%; font-size:.88rem; text-align:center; }
+table.cm th { color: var(--sugar); font-size:.72rem; text-transform:uppercase; letter-spacing:.04em; padding:.3rem .2rem; }
+table.cm th.rowh { text-align:right; padding-right:.5rem; white-space:nowrap; }
+table.cm td { border-radius:8px; padding:.5rem .2rem; font-variant-numeric: tabular-nums; font-weight:600; }
+.legend { color:#6d5a6b; font-size:.82rem; margin-top:.5rem; }
+.mini { background: var(--soft); border-radius:999px; height:10px; overflow:hidden; min-width:70px; }
+.mini .fill { height:100%; border-radius:999px; background: linear-gradient(90deg, var(--aqua), var(--blue)); }
 </style>
 """
 st.markdown(STYLE, unsafe_allow_html=True)
@@ -80,147 +97,161 @@ def load_model():
     return keras.models.load_model(HERE / "dry_bean_mlp.keras")
 
 
-@st.cache_data
-def load_ranges():
-    """min, mean and max of every feature in the training data (duplicates removed)."""
-    data = pd.read_excel(HERE / "Dry_Bean_Dataset.xlsx").drop_duplicates()
-    return data[FEATURES].agg(["min", "mean", "max"]).T
-
-
 def card(title, body_html):
     st.markdown('<div class="card"><h3>%s</h3>%s</div>' % (title, body_html), unsafe_allow_html=True)
-
-
-def result_card(probabilities, order):
-    """Big class name, confidence bar and the top 3 as horizontal bars."""
-    best = order[0]
-    conf = 100 * probabilities[best]
-    left = ('<div class="label">Predicted type</div><div class="big">%s</div>'
-            '<div class="track"><div class="fill" style="width:%.1f%%"></div></div>'
-            '<div class="conf">%.1f%% confidence</div>') % (CLASSES[best], conf, conf)
-    rows = ""
-    for rank, i in enumerate(order[:3]):
-        fill = ["", " alt", " alt2"][rank]
-        rows += ('<div class="row"><div class="name">%s</div><div class="track"><div class="fill%s" '
-                 'style="width:%.1f%%"></div></div><div class="pct">%.1f%%</div></div>'
-                 % (CLASSES[i], fill, 100 * probabilities[i], 100 * probabilities[i]))
-    st.markdown('<div class="card">%s</div>' % left, unsafe_allow_html=True)
-    card("Top 3", rows)
-
-
-def feature_table(features, ranges):
-    """The 16 extracted values next to the dataset range, with an in-range badge. Returns how many are outside."""
-    rows, outside = "", 0
-    for name in FEATURES:
-        value = features[name]
-        low, mean, high = ranges.loc[name, "min"], ranges.loc[name, "mean"], ranges.loc[name, "max"]
-        inside = low <= value <= high
-        outside += 0 if inside else 1
-        badge = '<span class="badge ok">In range</span>' if inside else '<span class="badge bad">Outside range</span>'
-        rows += ('<tr><td><b>%s</b></td><td class="n">%.4f</td><td class="n">%.4f</td><td class="n">%.4f</td>'
-                 '<td class="n">%.4f</td><td>%s</td></tr>' % (name, value, low, mean, high, badge))
-    html = ('<div class="tablewrap"><table class="ft"><tr><th>Feature</th><th class="n">Extracted</th>'
-            '<th class="n">Dataset min</th><th class="n">Dataset mean</th><th class="n">Dataset max</th>'
-            '<th>Check</th></tr>%s</table></div>' % rows)
-    card("The 16 extracted features", html)
-    return outside
 
 
 def note(kind, text):
     st.markdown('<div class="note %s">%s</div>' % (kind, text), unsafe_allow_html=True)
 
 
-def image_mode():
-    note("info", "Use one bean, reasonably centred, on a plain light background (a white sheet of paper works).")
-    uploaded = st.file_uploader("Upload a photo of one bean", type=["jpg", "jpeg", "png"], key="photo")
-    if uploaded is None:
-        return
-
-    # Decode the uploaded file into an OpenCV image (BGR).
-    image = cv2.imdecode(np.frombuffer(uploaded.read(), np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        st.error("Could not read this file as an image.")
-        return
-    try:
-        features, mask, scale = extract_features(image)
-    except ValueError as error:
-        st.error(str(error))
-        return
-
-    # Predict: 16 raw values in, 7 probabilities out.
-    row = np.array([[features[name] for name in FEATURES]], dtype="float32")
-    probabilities = load_model().predict(row, verbose=0)[0]
-    order = np.argsort(probabilities)[::-1]
-
-    left, right = st.columns(2)
-    left.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), caption="Your photo", width="stretch")
-    right.image(mask, caption="Segmented bean, rescaled by %.2f to the dataset's median size" % scale,
-                width="stretch")
-
-    result_card(probabilities, order)
-    ranges = load_ranges()
-    outside = sum(not ranges.loc[n, "min"] <= features[n] <= ranges.loc[n, "max"] for n in FEATURES)
-    if outside:
-        note("warn", "<b>%d of 16 features are outside the range the model was trained on</b>, so this "
-                     "prediction is not reliable. Retake the photo on a plainer background." % outside)
-    elif probabilities[order[0]] < 0.6:
-        note("warn", "<b>The model is not sure about this bean.</b> Treat the result as a guess.")
-    feature_table(features, ranges)
-
-
-def table_mode():
-    note("info", "Upload a CSV or XLSX with the 16 feature columns. Every row gets a prediction.")
-    file = st.file_uploader("Upload bean measurements", type=["csv", "xlsx"], key="table")
-    if not file:
-        return
+def read_table(file):
+    """Read the uploaded file and return (dataframe, error text or None)."""
     df = pd.read_csv(file) if file.name.lower().endswith(".csv") else pd.read_excel(file)
-
     missing = [c for c in FEATURES if c not in df.columns]
     if missing:
-        st.error(f"Missing columns: {missing}")
-        return
+        return df, f"Missing columns: {missing}"
     values = df[FEATURES].apply(pd.to_numeric, errors="coerce")
     if values.isnull().any().any():
-        st.error("Some values are empty or not numbers.")
-        return
+        return df, "Some values are empty or not numbers."
+    return df, None
 
-    # The model has its own Normalization layer, so the raw values go in as they are.
-    proba = load_model().predict(values.to_numpy(dtype="float32"), verbose=0)
-    df.insert(0, "Prediction", [CLASSES[i] for i in proba.argmax(axis=1)])
-    df.insert(1, "Confidence", proba.max(axis=1).round(3))
 
-    counts = df["Prediction"].value_counts()
-    chips = "".join('<span class="chip">%s <b>%d</b></span>' % (name, n) for name, n in counts.items())
-    card("%d beans classified" % len(df), chips)
-    st.dataframe(df, width="stretch")
-    st.download_button("Download results", df.to_csv(index=False), "predictions.csv")
+def stat(label, value, main=False):
+    return '<div class="stat%s"><div class="label">%s</div><div class="v">%s</div></div>' % (
+        " main" if main else "", label, value)
+
+
+def summary_cards(actual, predicted):
+    """Overall accuracy, correct, wrong and number of rows."""
+    correct = int((actual == predicted).sum())
+    total = len(actual)
+    html = ('<div class="stats">%s%s%s%s</div>' % (
+        stat("Overall accuracy", "%.2f%%" % (100 * correct / total), main=True),
+        stat("Correct", correct), stat("Wrong", total - correct), stat("Beans", total)))
+    st.markdown(html, unsafe_allow_html=True)
+
+
+def per_class_card(actual, predicted):
+    """Actual count, predicted count, correct count and accuracy for every class."""
+    rows = ""
+    for name in CLASSES:
+        n_actual = int((actual == name).sum())
+        n_pred = int((predicted == name).sum())
+        n_ok = int(((actual == name) & (predicted == name)).sum())
+        acc = 100 * n_ok / n_actual if n_actual else 0
+        rows += ('<tr><td><b>%s</b></td><td class="n">%d</td><td class="n">%d</td><td class="n">%d</td>'
+                 '<td class="n">%s</td><td><div class="mini"><div class="fill" style="width:%.1f%%"></div></div></td></tr>'
+                 % (name, n_actual, n_pred, n_ok, "%.1f%%" % acc if n_actual else "-", acc))
+    html = ('<div class="tablewrap"><table class="ft"><tr><th>Class</th><th class="n">Actual</th>'
+            '<th class="n">Predicted</th><th class="n">Correct</th><th class="n">Accuracy</th><th></th></tr>%s'
+            '</table></div>' % rows)
+    card("Per-class accuracy", html)
+
+
+def confusion_card(actual, predicted):
+    """Confusion matrix: rows are the actual class, columns are the predicted class."""
+    counts = pd.crosstab(actual, predicted).reindex(index=CLASSES, columns=CLASSES, fill_value=0)
+    head = "".join("<th>%s</th>" % name[:5] for name in CLASSES)
+    rows = ""
+    for a in CLASSES:
+        total = counts.loc[a].sum()
+        cells = ""
+        for p in CLASSES:
+            n = int(counts.loc[a, p])
+            share = n / total if total else 0
+            if a == p:      # correct: royal purple, darker when more of the class is right
+                style = "background: rgba(91,58,158,%.2f); color:%s" % (0.12 + 0.88 * share, "#fff" if share > 0.45 else "#3A1735")
+            elif n:         # mistakes: sugar plum
+                style = "background: rgba(142,69,133,%.2f); color:#3A1735" % min(0.2 + 2.5 * share, 0.85)
+            else:
+                style = "background:#F6F2FA; color:#B9A9C4"
+            cells += '<td style="%s">%d</td>' % (style, n)
+        rows += '<tr><th class="rowh">%s</th>%s</tr>' % (a, cells)
+    html = ('<div class="tablewrap"><table class="cm"><tr><th></th>%s</tr>%s</table></div>'
+            '<div class="legend">Rows: actual class. Columns: predicted class. Purple on the diagonal is correct, '
+            'plum off the diagonal is a mistake.</div>' % (head, rows))
+    card("Confusion matrix", html)
+
+
+def results_card(df, has_class):
+    """Row by row results with a Correct or Wrong badge when the actual class is known."""
+    rows = ""
+    for number, r in df.iterrows():
+        if has_class:
+            ok = r["Actual"] == r["Prediction"]
+            badge = '<span class="badge %s">%s</span>' % ("ok" if ok else "bad", "Correct" if ok else "Wrong")
+            cells = "<td><b>%s</b></td><td><b>%s</b></td><td>%s</td>" % (r["Actual"], r["Prediction"], badge)
+        else:
+            cells = "<td><b>%s</b></td>" % r["Prediction"]
+        rows += '<tr><td class="n">%d</td>%s<td class="n">%.1f%%</td></tr>' % (number + 1, cells, 100 * r["Confidence"])
+    head = "<th>Actual</th><th>Predicted</th><th>Result</th>" if has_class else "<th>Predicted</th>"
+    html = ('<div class="tablewrap scroll"><table class="ft"><tr><th class="n">#</th>%s<th class="n">Confidence</th></tr>%s'
+            '</table></div>' % (head, rows))
+    card("Results, row by row", html)
 
 
 with st.sidebar:
     st.markdown("## How it works")
     st.markdown(
-        "1. The bean is separated from the background.\n"
-        "2. It is resized to the dataset's median size, because a photo has no ruler.\n"
-        "3. The same 16 shape features as the dataset are measured.\n"
-        "4. The trained neural network (32-16 MLP) returns a probability for each of the 7 bean types.")
+        "1. Upload a CSV or XLSX with the 16 feature columns.\n"
+        "2. The trained neural network (32-16 MLP) returns a probability for each of the 7 bean types.\n"
+        "3. The highest probability is the prediction, shown with its confidence.\n"
+        "4. If the file has a `Class` column, the app compares it with the predictions and shows the accuracy.")
     st.markdown("## Limits")
     st.markdown(
-        "- One bean, centred, plain light background.\n"
-        "- Top-down photos work best. Shadows and angled views distort the shape.\n"
-        "- Size is normalised away, so beans that differ mostly in size (Bombay, Cali, Dermason) are often confused.\n"
-        "- The model reaches 93.01% on the dataset's own features. Phone photos are not those images, "
-        "so expect lower accuracy.\n"
+        "- The 16 column names must match the dataset exactly, including `AspectRation`.\n"
+        "- The model reaches 93.01% on the held-out test set of the dataset. Rows the model was trained on "
+        "will usually score a little higher.\n"
+        "- Measurements must come from the same kind of images (same camera set-up and pixel scale) as the dataset.\n"
         "- Confidence is the model's probability, not a measured accuracy.")
 
 st.markdown('<div class="hero"><span class="tag">Neural network demo</span><h1>Dry Bean Classifier</h1>'
-            '<p>Upload a photo of one bean, or a table of its measurements, and the model tells you which '
-            'of the 7 bean types it is.</p></div>', unsafe_allow_html=True)
+            '<p>Upload a table of bean measurements and the model tells you which of the 7 bean types '
+            'each row is.</p></div>', unsafe_allow_html=True)
 
-photo_tab, table_tab = st.tabs(["Bean photo", "Feature table"])
-with photo_tab:
-    image_mode()
-with table_tab:
-    table_mode()
+note("info", "Upload a CSV or XLSX with the 16 feature columns. Add a <b>Class</b> column to see how many "
+             "predictions are right.")
+file = st.file_uploader("Upload bean measurements", type=["csv", "xlsx"])
+
+if file:
+    df, error = read_table(file)
+    if error:
+        st.error(error)
+        st.stop()
+
+    # The model has its own Normalization layer, so the raw values go in as they are.
+    values = df[FEATURES].apply(pd.to_numeric)
+    proba = load_model().predict(values.to_numpy(dtype="float32"), verbose=0)
+    df.insert(0, "Prediction", [CLASSES[i] for i in proba.argmax(axis=1)])
+    df.insert(1, "Confidence", proba.max(axis=1).round(3))
+
+    # Optional Class column: compare it with the predictions.
+    has_class = False
+    if "Class" in df.columns:
+        actual = df["Class"].astype(str).str.strip().str.title()
+        if actual.isin(CLASSES).all():
+            has_class = True
+            df.insert(0, "Actual", actual)
+            df["Result"] = np.where(df["Actual"] == df["Prediction"], "Correct", "Wrong")
+        else:
+            unknown = sorted(set(actual[~actual.isin(CLASSES)]))[:5]
+            note("warn", "<b>The Class column has labels the model does not know</b> (%s), so the accuracy is skipped. "
+                         "Valid classes: %s." % (", ".join(unknown), ", ".join(CLASSES)))
+
+    if has_class:
+        summary_cards(df["Actual"], df["Prediction"])
+        per_class_card(df["Actual"], df["Prediction"])
+        confusion_card(df["Actual"], df["Prediction"])
+    else:
+        counts = df["Prediction"].value_counts()
+        chips = "".join('<span class="chip">%s <b>%d</b></span>' % (name, n) for name, n in counts.items())
+        card("%d beans classified" % len(df), chips)
+
+    results_card(df, has_class)
+    with st.expander("Show all columns"):
+        st.dataframe(df, width="stretch")
+    st.download_button("Download results", df.to_csv(index=False), "predictions.csv")
 
 st.markdown('<div class="foot">Trained on the UCI Dry Bean dataset (Koklu and Ozkan, 2020). '
-            'Accuracy note: 93.01% is measured on the dataset, not on photos.</div>', unsafe_allow_html=True)
+            'Accuracy note: 93.01% is measured on the dataset\'s held-out test set.</div>', unsafe_allow_html=True)
