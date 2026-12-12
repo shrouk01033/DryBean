@@ -16,9 +16,8 @@ A multi-class neural network (MLP) built with Keras that predicts the type of a 
 8. [Limitations and future work](#limitations-and-future-work)
 9. [Repository structure](#repository-structure)
 10. [How to run](#how-to-run)
-11. [Web app](#web-app)
-12. [Tools](#tools)
-13. [Reference](#reference)
+11. [Tools](#tools)
+12. [Reference](#reference)
 
 ## Problem statement
 
@@ -117,7 +116,8 @@ The MLP is at least as good as the classical models, but the gap is small (3 to 
 - Only two classical baselines were tried with default-like settings. Tuned gradient boosting (for example XGBoost) was not compared.
 - Cross validation and grid search used a small number of epochs to keep the run time reasonable.
 - Results can differ slightly between machines even with a fixed seed.
-- The web app takes measured features, not photos. Extracting the same 16 features from a phone photo was tried, but a photo has no scale reference and the model depends strongly on bean size, so the accuracy on photos was too low to rely on.
+- The model takes measured features, not photos. Extracting the same 16 features from a phone photo was tried, but a photo has no scale reference and the model depends strongly on bean size, so the accuracy on photos was too low to rely on.
+- 93.01% is the accuracy on the held-out test set. Running the notebook on the full dataset gives a slightly higher number, because those rows were part of training, so it is not a fair test.
 
 ## Repository structure
 
@@ -126,12 +126,7 @@ The MLP is at least as good as the classical models, but the gap is small (3 to 
 ├── dry-bean-nn-project.ipynb   # full notebook with outputs
 ├── Dry_Bean_Dataset.xlsx       # dataset (UCI Dry Bean)
 ├── dry_bean_mlp.keras          # saved final model
-├── app.py                      # Streamlit app: table of features in, bean type out
-├── sample_300.csv              # 300 real test rows to try in the app
-├── .streamlit/
-│   └── config.toml             # app colour theme
-├── requirements.txt            # dependencies of the app
-├── requirements-notebook.txt   # dependencies of the notebook
+├── requirements.txt            # dependencies
 ├── README.md
 └── .gitignore
 ```
@@ -141,57 +136,17 @@ The MLP is at least as good as the classical models, but the gap is small (3 to 
 ```bash
 git clone https://github.com/shrouk01033/DryBean.git
 cd DryBean
-pip install -r requirements-notebook.txt
+pip install -r requirements.txt
 jupyter notebook dry-bean-nn-project.ipynb
 ```
 
 Run all cells from top to bottom. The notebook also writes `best_beans.weights.h5` (best checkpoint) and the final saved model while it runs.
 
-## Web app
-
-`app.py` is a Streamlit app that classifies beans with the saved model `dry_bean_mlp.keras`, used exactly as saved. Nothing is retrained. The model contains its own `Normalization` layer, so it takes the 16 raw feature values.
-
-Upload a CSV or XLSX file with the 16 feature columns and every row gets a predicted bean type and a confidence. The column names must match the dataset exactly, including the dataset's own spelling `AspectRation`. The results can be downloaded as CSV.
-
-If the file also has a `Class` column (the actual bean type), the app compares it with the predictions and shows:
-
-- the overall accuracy, and the number of correct and wrong predictions
-- the accuracy, actual count and predicted count of every class
-- a confusion matrix (rows are the actual class, columns the predicted class)
-- every row with its actual class, predicted class and a Correct or Wrong badge
-
-`sample_300.csv` is a ready-made example: 300 rows drawn at random, stratified by class (seed 7), from the held-out test set of the notebook's split, so the model never trained on them. The model scores 92.33% on it (277 of 300), close to the 93.01% on the full test set.
-
-The look is set in `app.py` (custom CSS) and in `.streamlit/config.toml` (colour theme). A sidebar summarises how the app works and its limits.
-
-### Run it locally
-
-`app.py` must sit in the repository root, next to `dry_bean_mlp.keras`, because the app loads the model by its relative path. The `.streamlit` folder must also be in the root so that the theme is applied.
-
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-### Deploy it for free on Streamlit Community Cloud
-
-1. Push `app.py`, `requirements.txt`, `.streamlit/config.toml` and `dry_bean_mlp.keras` to the `main` branch of the GitHub repository.
-2. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
-3. Click **Create app**, choose this repository, branch `main`, and set the main file path to `app.py`.
-4. Open **Advanced settings** and choose Python 3.13. The model was saved with Keras 3.15, which needs Python 3.11 or newer.
-5. Click **Deploy**. The first start takes a few minutes while TensorFlow installs. You get a public `.streamlit.app` link.
-
-`requirements.txt` only lists what the app needs, so the cloud install stays small. The packages for the notebook (Jupyter, SciKeras, scikit-learn, Matplotlib) are in `requirements-notebook.txt`.
-
-### Limits
-
-- The app classifies measurements, not photos. The values must come from the same kind of images as the dataset (same camera set-up and pixel scale). Features measured from a phone photo would be on a different scale and would give wrong predictions.
-- 93.01% is the accuracy on the held-out test set. If the uploaded file contains rows the model was trained on (for example the full dataset), the accuracy shown will be a little higher and is not a fair test.
-- The confidence value is the model's softmax probability, not a measured accuracy.
+The notebook opens with a summary cell (the goal, the data, the best result, the comparison table against the two classical models, and the versions and seed), closes every section with a one-line takeaway, and has a per-class precision, recall and F1 table in section 13. Section 11.1 predicts the type of a single bean from the saved model.
 
 ## Tools
 
-Python, TensorFlow / Keras (with a `Normalization` layer), scikit-learn, SciKeras, pandas, NumPy, Matplotlib, Streamlit (web app).
+Python, TensorFlow / Keras (with a `Normalization` layer), scikit-learn, SciKeras, pandas, NumPy, Matplotlib.
 
 ## Reference
 
